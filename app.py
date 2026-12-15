@@ -30,7 +30,7 @@ PERIOD_MAP = {
 }
 
 # ==========================================================
-# FREEFIRE INTERNAL PROTOBUF + AES FULL SOURCE
+# FREEFIRE PROTOBUF + AES FULL SOURCE
 # ==========================================================
 MAIN_KEY = b'Yg&tc%DEuh6%Zc^8'
 MAIN_IV = b'6oyZDr22E3ychjM%'
@@ -386,21 +386,8 @@ def sub(fields, k):
     return v if isinstance(v, dict) else {}
 
 
-def sanitize(o):
-    if isinstance(o, bytes):
-        try:
-            return o.decode()
-        except Exception:
-            return o.hex()
-    if isinstance(o, dict):
-        return {k: sanitize(v) for k, v in o.items()}
-    if isinstance(o, list):
-        return [sanitize(v) for v in o]
-    return o
-
-
 # ==========================================================
-# SESSION CACHE (Avoid re-login every request)
+# SESSION CACHE
 # ==========================================================
 SESSION = {"jwt": None, "server": None, "expires": 0}
 
@@ -423,7 +410,7 @@ def ensure_session():
         server = "https://" + server
     SESSION["jwt"] = ad["jwt"]
     SESSION["server"] = server
-    SESSION["expires"] = now + 1800  # 30 min cache
+    SESSION["expires"] = now + 1800
     return True
 
 
@@ -435,10 +422,7 @@ def home():
     return jsonify({
         "status": "online",
         "developed_by": "shot",
-        "endpoints": {
-            "ban": "/check?uid=UID&key=ffban",
-            "full": "/full?uid=UID&key=ffban"
-        }
+        "usage": "/check?uid=YOUR_UID&key=ffban"
     })
 
 
@@ -453,6 +437,8 @@ def check_api():
         return jsonify({"error": "uid required"}), 400
 
     start = time.time()
+
+    # ---------- 1. Ban Check ----------
     try:
         r = requests.get(
             BAN_URL,
@@ -467,124 +453,28 @@ def check_api():
     except Exception as e:
         return jsonify({"error": f"ban check failed: {str(e)}"}), 500
 
-    latency_ms = round((time.time() - start) * 1000, 2)
+    # ---------- 2. Player Info ----------
+    name = "Unknown"
+    region = "N/A"
+    level = "N/A"
+    likes = "N/A"
+    credit = "N/A"
+    player_error = None
 
-    if is_banned:
-        ban_status = "BANNED"
-        message = "This ID has been detected by Garena for using hack"
-        ban_period = PERIOD_MAP.get(period, "banned")
-    else:
-        ban_status = "NOT BANNED"
-        message = "Not banned"
-        ban_period = None
-
-    return jsonify({
-        "uid": uid,
-        "is_banned": bool(is_banned),
-        "ban_status": ban_status,
-        "message": message,
-        "ban_period": ban_period,
-        "latency_ms": latency_ms,
-    })
-
-
-@app.route("/full")
-def full_api():
-    key = request.args.get("key") or request.headers.get("X-API-Key")
-    if key != API_KEY:
-        return jsonify({"error": "unauthorized"}), 401
-
-    uid = request.args.get("uid")
-    if not uid:
-        return jsonify({"error": "uid required"}), 400
-
-    start = time.time()
-
-    # 1. Ban check
-    try:
-        r = requests.get(
-            BAN_URL,
-            params={"lang": "en", "uid": uid},
-            headers=BAN_HEADERS,
-            timeout=10,
-        )
-        r.raise_for_status()
-        inner = r.json().get("data", {})
-        is_banned = inner.get("is_banned", 0)
-        period = inner.get("period", 0)
-    except Exception as e:
-        return jsonify({"error": f"ban check failed: {str(e)}"}), 500
-
-    # 2. Player info
-    player_data = {}
-    info_error = None
-    if not ensure_session():
-        info_error = "login session failed"
-    else:
+    if ensure_session():
         try:
             raw = get_player(uid, SESSION["jwt"], SESSION["server"])
             bi = sub(raw, 1)
-            pi = sub(raw, 2)
-            ci = sub(raw, 6)
-            pet = sub(raw, 8)
-            soc = sub(raw, 9)
             cred = sub(raw, 11)
-
-            player_data = {
-                "AccountInfo": {
-                    "AccountAvatarId": g(bi, 12),
-                    "AccountBPBadges": g(bi, 18),
-                    "AccountBPID": g(bi, 19),
-                    "AccountBannerId": g(bi, 11),
-                    "AccountCreateTime": g(bi, 44),
-                    "AccountEXP": g(bi, 7),
-                    "AccountLastLogin": g(bi, 24),
-                    "AccountLevel": g(bi, 6),
-                    "AccountLikes": g(bi, 21),
-                    "AccountName": g(bi, 3),
-                    "AccountRegion": g(bi, 5),
-                    "AccountSeasonId": g(bi, 20),
-                    "AccountType": g(bi, 2),
-                    "BrMaxRank": g(bi, 35),
-                    "BrRankPoint": g(bi, 15),
-                    "CsMaxRank": g(bi, 36),
-                    "CsRankPoint": g(bi, 31),
-                    "ReleaseVersion": g(bi, 50),
-                    "ShowBrRank": g(bi, 52),
-                    "ShowCsRank": g(bi, 53),
-                    "Title": g(bi, 48),
-                },
-                "AccountProfileInfo": {
-                    "EquippedOutfit": pi.get(4, []) if isinstance(pi.get(4), list) else [],
-                    "EquippedSkills": pi.get(5, []) if isinstance(pi.get(5), list) else [],
-                },
-                "GuildInfo": {
-                    "GuildCapacity": g(ci, 5),
-                    "GuildID": str(g(ci, 1)),
-                    "GuildLevel": g(ci, 4),
-                    "GuildMember": g(ci, 6),
-                    "GuildName": g(ci, 2),
-                    "GuildOwner": str(g(ci, 3)),
-                },
-                "PetInfo": {
-                    "PetId": g(pet, 1),
-                    "PetName": g(pet, 2),
-                    "PetLevel": g(pet, 3),
-                    "PetExp": g(pet, 4),
-                },
-                "SocialInfo": {
-                    "Signature": g(soc, 9),
-                    "Language": g(soc, 3),
-                    "Gender": g(soc, 2),
-                },
-                "CreditScoreInfo": {
-                    "CreditScore": g(cred, 1),
-                    "RewardState": g(cred, 3),
-                },
-            }
-            player_data = sanitize(player_data)
+            name = g(bi, 3) or "Unknown"
+            region = g(bi, 5) or "N/A"
+            level = g(bi, 6) or "N/A"
+            likes = g(bi, 21) or "N/A"
+            credit = g(cred, 1) or "N/A"
         except Exception as e:
-            info_error = str(e)
+            player_error = str(e)
+    else:
+        player_error = "login session failed"
 
     latency_ms = round((time.time() - start) * 1000, 2)
 
@@ -599,12 +489,16 @@ def full_api():
 
     return jsonify({
         "uid": uid,
+        "name": name,
+        "region": region,
+        "level": level,
+        "likes": likes,
+        "credit_score": credit,
         "is_banned": bool(is_banned),
         "ban_status": ban_status,
         "message": message,
         "ban_period": ban_period,
-        "player": player_data,
-        "player_error": info_error,
+        "player_error": player_error,
         "latency_ms": latency_ms,
     })
 
