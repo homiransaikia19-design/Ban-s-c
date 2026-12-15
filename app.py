@@ -1,6 +1,5 @@
 import os
 import time
-import json
 import requests
 import urllib3
 from flask import Flask, request, jsonify
@@ -30,7 +29,7 @@ PERIOD_MAP = {
 }
 
 # ==========================================================
-# FREEFIRE PROTOBUF + AES FULL SOURCE
+# FREEFIRE PROTOBUF + AES
 # ==========================================================
 MAIN_KEY = b'Yg&tc%DEuh6%Zc^8'
 MAIN_IV = b'6oyZDr22E3ychjM%'
@@ -170,21 +169,15 @@ def oauth(uid, pwd):
     except Exception as e:
         print(f"oauth err: {e}")
         return None
-
     if R.status_code not in (200, 201):
         print(f"oauth HTTP {R.status_code}")
         return None
-
     J = R.json()
     if J.get("code") != 0:
         print(f"oauth code={J.get('code')}")
         return None
-
     d = J.get("data", {})
-    return {
-        "access_token": d.get("access_token"),
-        "open_id": d.get("open_id"),
-    }
+    return {"access_token": d.get("access_token"), "open_id": d.get("open_id")}
 
 
 def build_login_payload(at, oi):
@@ -422,7 +415,10 @@ def home():
     return jsonify({
         "status": "online",
         "developed_by": "shot",
-        "usage": "/check?uid=YOUR_UID&key=ffban"
+        "endpoints": {
+            "check": "/check?uid=UID&key=ffban",
+            "full": "/full?uid=UID&key=ffban"
+        }
     })
 
 
@@ -438,7 +434,7 @@ def check_api():
 
     start = time.time()
 
-    # ---------- 1. Ban Check ----------
+    # 1. Ban check
     try:
         r = requests.get(
             BAN_URL,
@@ -453,7 +449,7 @@ def check_api():
     except Exception as e:
         return jsonify({"error": f"ban check failed: {str(e)}"}), 500
 
-    # ---------- 2. Player Info ----------
+    # 2. Player info (optional)
     name = "Unknown"
     region = "N/A"
     level = "N/A"
@@ -498,6 +494,126 @@ def check_api():
         "ban_status": ban_status,
         "message": message,
         "ban_period": ban_period,
+        "player_error": player_error,
+        "latency_ms": latency_ms,
+    })
+
+
+@app.route("/full")
+def full_api():
+    key = request.args.get("key") or request.headers.get("X-API-Key")
+    if key != API_KEY:
+        return jsonify({"error": "unauthorized"}), 401
+
+    uid = request.args.get("uid")
+    if not uid:
+        return jsonify({"error": "uid required"}), 400
+
+    start = time.time()
+
+    # 1. Ban check
+    try:
+        r = requests.get(
+            BAN_URL,
+            params={"lang": "en", "uid": uid},
+            headers=BAN_HEADERS,
+            timeout=10,
+        )
+        r.raise_for_status()
+        inner = r.json().get("data", {})
+        is_banned = inner.get("is_banned", 0)
+        period = inner.get("period", 0)
+    except Exception as e:
+        return jsonify({"error": f"ban check failed: {str(e)}"}), 500
+
+    # 2. Player info
+    player_data = {}
+    player_error = None
+    if ensure_session():
+        try:
+            raw = get_player(uid, SESSION["jwt"], SESSION["server"])
+            bi = sub(raw, 1)
+            pi = sub(raw, 2)
+            ci = sub(raw, 6)
+            pet = sub(raw, 8)
+            soc = sub(raw, 9)
+            cred = sub(raw, 11)
+
+            player_data = {
+                "AccountInfo": {
+                    "AccountAvatarId": g(bi, 12),
+                    "AccountBPBadges": g(bi, 18),
+                    "AccountBPID": g(bi, 19),
+                    "AccountBannerId": g(bi, 11),
+                    "AccountCreateTime": g(bi, 44),
+                    "AccountEXP": g(bi, 7),
+                    "AccountLastLogin": g(bi, 24),
+                    "AccountLevel": g(bi, 6),
+                    "AccountLikes": g(bi, 21),
+                    "AccountName": g(bi, 3),
+                    "AccountRegion": g(bi, 5),
+                    "AccountSeasonId": g(bi, 20),
+                    "AccountType": g(bi, 2),
+                    "BrMaxRank": g(bi, 35),
+                    "BrRankPoint": g(bi, 15),
+                    "CsMaxRank": g(bi, 36),
+                    "CsRankPoint": g(bi, 31),
+                    "ReleaseVersion": g(bi, 50),
+                    "ShowBrRank": g(bi, 52),
+                    "ShowCsRank": g(bi, 53),
+                    "Title": g(bi, 48),
+                },
+                "AccountProfileInfo": {
+                    "EquippedOutfit": pi.get(4, []) if isinstance(pi.get(4), list) else [],
+                    "EquippedSkills": pi.get(5, []) if isinstance(pi.get(5), list) else [],
+                },
+                "GuildInfo": {
+                    "GuildCapacity": g(ci, 5),
+                    "GuildID": str(g(ci, 1)),
+                    "GuildLevel": g(ci, 4),
+                    "GuildMember": g(ci, 6),
+                    "GuildName": g(ci, 2),
+                    "GuildOwner": str(g(ci, 3)),
+                },
+                "PetInfo": {
+                    "PetId": g(pet, 1),
+                    "PetName": g(pet, 2),
+                    "PetLevel": g(pet, 3),
+                    "PetExp": g(pet, 4),
+                },
+                "SocialInfo": {
+                    "Signature": g(soc, 9),
+                    "Language": g(soc, 3),
+                    "Gender": g(soc, 2),
+                },
+                "CreditScoreInfo": {
+                    "CreditScore": g(cred, 1),
+                    "RewardState": g(cred, 3),
+                },
+            }
+        except Exception as e:
+            player_error = str(e)
+    else:
+        player_error = "login session failed"
+
+    latency_ms = round((time.time() - start) * 1000, 2)
+
+    if is_banned:
+        ban_status = "BANNED"
+        message = "This ID has been detected by Garena for using hack"
+        ban_period = PERIOD_MAP.get(period, "banned")
+    else:
+        ban_status = "NOT BANNED"
+        message = "Not banned"
+        ban_period = None
+
+    return jsonify({
+        "uid": uid,
+        "is_banned": bool(is_banned),
+        "ban_status": ban_status,
+        "message": message,
+        "ban_period": ban_period,
+        "player": player_data,
         "player_error": player_error,
         "latency_ms": latency_ms,
     })
