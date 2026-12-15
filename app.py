@@ -389,7 +389,7 @@ def ensure_session():
     now = time.time()
     if SESSION["jwt"] and SESSION["server"] and now < SESSION["expires"]:
         return True
-    acc = oauth("8001120768", "40c74921aaedcba4fac1")
+    acc = oauth("8525699019", "BHUWAN-USER4494")
     if not acc:
         return False
     ml = major_login(build_login_payload(acc["access_token"], acc["open_id"]))
@@ -434,7 +434,6 @@ def check_api():
 
     start = time.time()
 
-    # 1. Ban check
     try:
         r = requests.get(
             BAN_URL,
@@ -449,7 +448,6 @@ def check_api():
     except Exception as e:
         return jsonify({"error": f"ban check failed: {str(e)}"}), 500
 
-    # 2. Player info (optional)
     name = "Unknown"
     region = "N/A"
     level = "N/A"
@@ -511,7 +509,6 @@ def full_api():
 
     start = time.time()
 
-    # 1. Ban check
     try:
         r = requests.get(
             BAN_URL,
@@ -526,7 +523,6 @@ def full_api():
     except Exception as e:
         return jsonify({"error": f"ban check failed: {str(e)}"}), 500
 
-    # 2. Player info
     player_data = {}
     player_error = None
     if ensure_session():
