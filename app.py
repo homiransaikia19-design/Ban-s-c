@@ -1,11 +1,11 @@
 import os
 import time
 import requests
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, Response
 
 app = Flask(__name__)
 
-# ========== SHORT HARDCODED KEY ==========
+# ========== CONFIG ==========
 API_KEY = "ffban"
 
 BAN_URL = "https://ff.garena.com/api/antihack/check_banned"
@@ -15,17 +15,22 @@ BAN_HEADERS = {
     "referer": "https://ff.garena.com/en/support/",
 }
 
+# Exact ban period text mapping
 PERIOD_MAP = {
-    1: "this week",
-    2: "this month",
-    3: "3 months",
-    4: "permanent",
+    1: "banned for 1 week",
+    2: "banned for 1 month",
+    3: "banned for 3 months",
+    4: "banned permanently",
 }
 
 
 @app.route("/")
 def home():
-    return jsonify({"status": "online", "usage": "/check?uid=YOUR_UID&key=ffban"})
+    return jsonify({
+        "status": "online",
+        "developed_by": "shot",
+        "usage": "/check?uid=YOUR_UID&key=ffban"
+    })
 
 
 @app.route("/check")
@@ -58,11 +63,45 @@ def check():
     if is_banned:
         ban_status = "BANNED"
         message = "This ID has been detected by Garena for using hack"
-        ban_period = PERIOD_MAP.get(period)
+        ban_period = PERIOD_MAP.get(period, "banned")
     else:
         ban_status = "NOT BANNED"
         message = "Not banned"
         ban_period = None
+
+    # Pretty HTML for browser
+    if "text/html" in request.headers.get("Accept", ""):
+        color = "#ff2d2d" if is_banned else "#00e676"
+        sub_color = "#ffeb3b"
+        detail = ban_period if is_banned else "No active suspension"
+        html = f"""
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1">
+          <title>Ban Check</title>
+          <style>
+            body {{ background:#0d0d0d; color:#fff; font-family:sans-serif; text-align:center; padding:30px; }}
+            .dev {{ color:#888; font-size:14px; margin-bottom:10px; }}
+            .big {{ color:{color}; font-size:30px; font-weight:bold; margin:10px 0; }}
+            .sub {{ color:{sub_color}; font-size:22px; font-weight:bold; margin:10px 0; }}
+            .box {{ border:1px solid #333; border-radius:10px; padding:20px; margin-top:20px; background:#111; }}
+            .uid {{ color:#00b0ff; font-size:16px; }}
+            .lat {{ color:#666; font-size:12px; margin-top:15px; }}
+          </style>
+        </head>
+        <body>
+          <div class="dev">Developed by shot</div>
+          <div class="box">
+            <div class="uid">UID: {uid}</div>
+            <div class="big">{ban_status}</div>
+            <div class="sub">{detail}</div>
+            <div style="color:#aaa;font-size:14px;">{message}</div>
+          </div>
+          <div class="lat">Latency: {latency_ms} ms</div>
+        </body>
+        </html>
+        """
+        return Response(html, mimetype="text/html")
 
     return jsonify({
         "uid": uid,
